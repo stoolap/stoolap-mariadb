@@ -103,9 +103,9 @@ add_library(ha_stoolap MODULE
 
 # sql_class.h needs the wsrep-lib / wsrep-API headers (the `wsrep::` C++
 # types live in a repo MariaDB pulls as a submodule). A header tree made by
-# scripts/server-headers.sh carries the server's own; Homebrew's and
-# MariaDB's 11.4 packages leave them out, so the plugin vendors 11.4.13's
-# under third_party/ for those (see third_party/README.md).
+# scripts/server-headers.sh and MariaDB's own packages carry the server's
+# own; Homebrew's leave them out, so the plugin vendors 11.4.13's under
+# third_party/ for those (see third_party/README.md).
 list(GET MARIADB_INCLUDE_DIRS -1 _mariadb_private)
 if(EXISTS "${_mariadb_private}/wsrep/client_service.hpp")
     set(WSREP_INCLUDE_DIRS)
@@ -131,10 +131,12 @@ if(NOT _mariadb_series EQUAL 1104 AND NOT _mariadb_series EQUAL 1108)
     message(WARNING
         "MariaDB 11.4.x and 11.8.x are supported (found ${MARIADB_VERSION_ID})")
 endif()
-# The vendored wsrep-lib (MariaDB 11.4.13's pin) declares the pure virtual
-# client_service::notify_state_change(), which 11.4.13+ servers override
-# and older 11.4 servers don't implement
-if(WSREP_INCLUDE_DIRS AND MARIADB_VERSION_ID VERSION_GREATER_EQUAL 110413)
+# The vendored wsrep-lib (5eeef40, pinned from 11.4.13 and 11.8.9 on)
+# declares the pure virtual client_service::notify_state_change(), which
+# those servers override and older ones (7010f0a) don't implement
+if(WSREP_INCLUDE_DIRS AND
+   ((_mariadb_series EQUAL 1104 AND MARIADB_VERSION_ID VERSION_GREATER_EQUAL 110413) OR
+    (_mariadb_series EQUAL 1108 AND MARIADB_VERSION_ID VERSION_GREATER_EQUAL 110809)))
     target_compile_definitions(ha_stoolap PRIVATE
         WSREP_LIB_HAS_NOTIFY_STATE_CHANGE)
 endif()
