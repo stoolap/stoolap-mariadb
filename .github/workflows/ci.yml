@@ -13,9 +13,6 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  MARIADB_VERSION: '11.4'
-
 jobs:
   format:
     name: clang-format
@@ -37,16 +34,20 @@ jobs:
         run: clang-format-18 --dry-run --Werror src/*.{cc,h}
 
   test-macos:
-    name: Test on macOS (MariaDB 11.4)
+    name: Test on macOS (MariaDB ${{ matrix.mariadb }})
     needs: format
     runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mariadb: ['11.4', '11.8']
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install MariaDB ${{ env.MARIADB_VERSION }}
+      - name: Install MariaDB ${{ matrix.mariadb }}
         run: |
-          brew install mariadb@${{ env.MARIADB_VERSION }} cmake
-          MARIADB_PREFIX="$(brew --prefix)/opt/mariadb@${{ env.MARIADB_VERSION }}"
+          brew install mariadb@${{ matrix.mariadb }} cmake
+          MARIADB_PREFIX="$(brew --prefix)/opt/mariadb@${{ matrix.mariadb }}"
           echo "MARIADB_PREFIX=$MARIADB_PREFIX" >> $GITHUB_ENV
           echo "$MARIADB_PREFIX/bin" >> $GITHUB_PATH
 
@@ -106,25 +107,31 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: macos-mariadbd-err
+          name: macos-${{ matrix.mariadb }}-mariadbd-err
           path: /tmp/stoolap-test.err
           if-no-files-found: ignore
 
   test-linux:
-    name: Test on Ubuntu (MariaDB 11.4)
+    name: Test on Ubuntu (MariaDB ${{ matrix.mariadb }})
     needs: format
     # Pinned: ubuntu-latest moved to 26.04, which MariaDB's repo has no
     # 11.4 packages for.
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        mariadb: ['11.4', '11.8']
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install MariaDB ${{ env.MARIADB_VERSION }} + dev headers
+      - name: Install MariaDB ${{ matrix.mariadb }} + dev headers
+        # MariaDB's 11.8 packages keep the private server headers in
+        # libmariadb-dev
         run: |
           curl -LsS https://r.mariadb.com/downloads/mariadb_repo_setup \
-            | sudo bash -s -- --mariadb-server-version=$MARIADB_VERSION --skip-maxscale --skip-tools
+            | sudo bash -s -- --mariadb-server-version=${{ matrix.mariadb }} --skip-maxscale --skip-tools
           sudo apt-get update
-          sudo apt-get install -y mariadb-server libmariadbd-dev cmake g++ python3-pip
+          sudo apt-get install -y mariadb-server libmariadbd-dev libmariadb-dev cmake g++ python3-pip
           sudo systemctl stop mariadb || true
           sudo systemctl disable mariadb || true
           echo "MARIADB_PREFIX=/usr" >> $GITHUB_ENV
@@ -195,6 +202,78 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: linux-mariadbd-err
+          name: linux-${{ matrix.mariadb }}-mariadbd-err
+          path: /tmp/stoolap-test.err
+          if-no-files-found: ignore
+
+  test-distro:
+    # The path a user on a current distribution takes: Ubuntu 26.04's own
+    # MariaDB 11.8, whose dev package has no private server headers, with
+    # the headers made from Ubuntu's source package by
+    # scripts/server-headers.sh (see README, "Server headers")
+    name: Test on Ubuntu 26.04 (its own MariaDB 11.8)
+    needs: format
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Install MariaDB and build tools
+        run: |
+          apt-get update
+          apt-get install -y mariadb-server libmariadb-dev libmariadbd-dev \
+            dpkg-dev ca-certificates curl git cmake g++ bison pkg-config \
+            libssl-dev libncurses-dev zlib1g-dev libpcre2-dev libxml2-dev \
+            liburing-dev libaio-dev libpam0g-dev libsnappy-dev liblzo2-dev \
+            python3-pip
+
+      - uses: actions/checkout@v4
+
+      - name: Make the server headers from Ubuntu's source package
+        # The exact version of the installed server, with Ubuntu's patches
+        # and debian/rules' configure options
+        run: |
+          sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
+          apt-get update
+          VERSION=$(dpkg-query -W -f='${Version}' mariadb-server)
+          mkdir -p "$RUNNER_TEMP/src" && cd "$RUNNER_TEMP/src"
+          apt-get source "mariadb=$VERSION"
+          SRC=$(find . -maxdepth 1 -type d -name 'mariadb-*' | head -n1)
+          "$GITHUB_WORKSPACE/scripts/server-headers.sh" "$SRC" "$RUNNER_TEMP/headers" \
+            -DCONC_DEFAULT_CHARSET=utf8mb4 -DPLUGIN_AWS_KEY_MANAGEMENT=NO \
+            -DPLUGIN_COLUMNSTORE=NO -DWITH_NUMA=AUTO -DIGNORE_AIO_CHECK=ON \
+            -DWITH_URING=ON -DWITH_LIBAIO=ON -DWITH_INNODB_SNAPPY=ON \
+            -DHAVE_SYSTEM_LIBFMT_EXITCODE=0 -DWITH_SBOM=NO -DDEB=ubuntu
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build plugin
+        run: |
+          cmake -S . -B build \
+            -DMariaDB_INCLUDE_DIR=$RUNNER_TEMP/headers/include/mariadb/server/private
+          cmake --build build -j$(nproc)
+          install -m 0755 build/ha_stoolap.so /usr/lib/mysql/plugin/
+
+      - name: Install Python deps
+        run: python3 -m pip install --break-system-packages mysql-connector-python
+
+      - name: Run tests
+        env:
+          MARIADB_PREFIX: /usr
+          MARIADBD_BIN: /usr/sbin/mariadbd
+          MARIADB_BIN: /usr/bin/mariadb
+          MARIADB_INSTALL_DB_BIN: /usr/bin/mariadb-install-db
+          MARIADB_PLUGIN_DIR: /usr/lib/mysql/plugin
+        run: |
+          python3 tests/runner.py
+          rm -rf /tmp/stoolap-test-data /tmp/stoolap-test-filedsn
+          STOOLAP_DSN=file:///tmp/stoolap-test-filedsn python3 tests/runner.py
+
+      - name: Upload server log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ubuntu-26.04-mariadbd-err
           path: /tmp/stoolap-test.err
           if-no-files-found: ignore

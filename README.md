@@ -2,7 +2,8 @@
 
 [![CI](https://github.com/stoolap/stoolap-mariadb/actions/workflows/ci.yml/badge.svg)](https://github.com/stoolap/stoolap-mariadb/actions/workflows/ci.yml)
 
-A MariaDB 11.4 storage engine plugin (`ha_stoolap.so`) backed by
+A MariaDB storage engine plugin (`ha_stoolap.so`), for MariaDB 11.4 and
+11.8, backed by
 [Stoolap](https://github.com/stoolap/stoolap), an embedded SQL engine
 written in Rust. `CREATE TABLE ... ENGINE=STOOLAP` stores a table in
 Stoolap; MariaDB's parser, optimizer, protocol and tools stay in front
@@ -26,12 +27,15 @@ most with a scenario in `tests/diff/` that fails once it is fixed.
 
 ## Status
 
-Alpha (`MariaDB_PLUGIN_MATURITY_ALPHA`). MariaDB 11.4 only; the build
-warns on any other series.
+Alpha (`MariaDB_PLUGIN_MATURITY_ALPHA`). MariaDB 11.4 and 11.8; the
+build warns on any other series.
 
-CI builds and runs the suite on Ubuntu and macOS against the current
-MariaDB 11.4 release, twice: on the in-memory DSN and on persistent
-`file://` storage (23 case files, about 1,100 assertions each). The suite
+CI builds and runs the suite against the current MariaDB 11.4 and 11.8
+releases on Ubuntu (MariaDB's repository) and macOS (Homebrew), and
+against Ubuntu 26.04's own MariaDB 11.8 with the server headers made from
+its source package ([Server headers](#server-headers)). Each runs twice:
+on the in-memory DSN and on persistent `file://` storage (23 case files,
+about 1,150 assertions each). The suite
 includes a differential harness that runs every `tests/diff/*.sql`
 scenario on STOOLAP and on InnoDB and compares each statement's rows,
 errno and affected-row count, and a restart test that stops and kills
@@ -369,18 +373,21 @@ Also, without a scenario:
 
 ### Prerequisites
 
-1. **MariaDB 11.4 server headers.** `cmake/FindMariaDB.cmake` finds the
-   common layouts:
+1. **MariaDB 11.4 or 11.8 private server headers** (`handler.h`,
+   `sql_class.h`, ...), from the same version as the server the plugin
+   will load into. `cmake/FindMariaDB.cmake` finds the common layouts:
 
    | Platform | Install | Found at |
    | --- | --- | --- |
-   | macOS (Homebrew) | `brew install mariadb@11.4` | `/opt/homebrew/opt/mariadb@11.4` (Apple Silicon) or `/usr/local/opt/mariadb@11.4` (Intel) |
-   | Debian / Ubuntu | `sudo apt-get install mariadb-server libmariadbd-dev`, from [MariaDB's repository](https://r.mariadb.com/downloads/mariadb_repo_setup) | `/usr/include/mysql/server/private/` |
+   | macOS (Homebrew) | `brew install mariadb@11.4` or `mariadb@11.8` | `/opt/homebrew/opt/mariadb@11.x` (Apple Silicon) or `/usr/local/opt/mariadb@11.x` (Intel) |
+   | Debian / Ubuntu, [MariaDB's repository](https://r.mariadb.com/downloads/mariadb_repo_setup) | `sudo apt-get install mariadb-server libmariadb-dev libmariadbd-dev` | `/usr/include/mariadb/server/private/` |
+   | Debian / Ubuntu, the distribution's own packages | their dev packages leave the private headers out: see [Server headers](#server-headers) | |
    | Red Hat / Fedora | `sudo dnf install mariadb-server mariadb-server-devel` | `/usr/include/mariadb/server/private/` |
-   | Source build | `cmake --install build --prefix "$PREFIX"`, then `-DMariaDB_ROOT="$PREFIX"` | `$PREFIX/include/mysql/server/private/` |
+   | Source build | `cmake --install build --prefix "$PREFIX"`, then `-DMariaDB_ROOT="$PREFIX"` | `$PREFIX/include/{mysql,mariadb}/server/private/` |
 
-   It also tries `mariadb_config --prefix`. Pass `-DMariaDB_ROOT=<path>`
-   to override (`MARIADB_PREFIX` is accepted too).
+   It also tries `mariadb_config --prefix`. Pass `-DMariaDB_ROOT=<prefix>`
+   to override (`MARIADB_PREFIX` is accepted too), or
+   `-DMariaDB_INCLUDE_DIR=<dir>` with the directory that holds `handler.h`.
 
 2. **A stable Rust toolchain** (`cargo`). The build takes Stoolap from
    crates.io, at the release `rust/Cargo.toml` names. CI's nightly run
@@ -398,6 +405,43 @@ The output is `build/ha_stoolap.so` (`.so` on macOS too: MariaDB's
 plugin loader looks for that suffix). Pass `-DSTOOLAP_DIR=../stoolap`
 to build against a local Stoolap checkout.
 
+The plugin loads only into the exact server version whose headers it was
+built against (see [Install](#install)); `build/mariadb-version.txt`
+names it.
+
+### Server headers
+
+Ubuntu's and Debian's own `libmariadbd-dev` and `libmariadb-dev` leave
+out the private headers a storage engine is built against.
+`scripts/server-headers.sh` makes them from the server's source, at the
+installed server's exact version, without building the server. On
+Ubuntu 26.04 with its own MariaDB 11.8:
+
+```sh
+sudo apt-get install -y mariadb-server dpkg-dev cmake g++ bison pkg-config \
+    libssl-dev libncurses-dev zlib1g-dev libpcre2-dev liburing-dev libaio-dev \
+    libpam0g-dev libsnappy-dev liblzo2-dev
+# The source package of the installed version, with Ubuntu's patches
+# (apt-get source needs a deb-src line; downloading the .dsc, the orig and
+# the debian tarballs from the Ubuntu archive and `dpkg-source -x` does too)
+apt-get source "mariadb=$(dpkg-query -W -f='${Version}' mariadb-server)"
+scripts/server-headers.sh mariadb-11.8.6 "$HOME/mariadb-headers" \
+    -DCONC_DEFAULT_CHARSET=utf8mb4 -DPLUGIN_AWS_KEY_MANAGEMENT=NO \
+    -DPLUGIN_COLUMNSTORE=NO -DWITH_NUMA=AUTO -DIGNORE_AIO_CHECK=ON \
+    -DWITH_URING=ON -DWITH_LIBAIO=ON -DWITH_INNODB_SNAPPY=ON \
+    -DHAVE_SYSTEM_LIBFMT_EXITCODE=0 -DWITH_SBOM=NO -DDEB=ubuntu
+cmake -S . -B build \
+    -DMariaDB_INCLUDE_DIR="$HOME/mariadb-headers/include/mariadb/server/private"
+cmake --build build -j
+```
+
+The options after the headers' prefix are the ones `debian/rules` gives
+the server's configure step, so the generated configuration headers match
+the packaged server. For another distribution take its own source package
+and configure options, or MariaDB's source tarball of the same version.
+CI runs this path on Ubuntu 26.04 (`test-distro` in
+`.github/workflows/ci.yml`).
+
 ### Build flags
 
 Set in `CMakeLists.txt`; worth knowing when something fails to load:
@@ -407,8 +451,13 @@ Set in `CMakeLists.txt`; worth knowing when something fails to load:
   without default visibility, and the server would not find them.
 - No `-fno-rtti`: MariaDB's `field.h` uses `dynamic_cast`.
 - `sql_class.h`, which the code reading THD / LEX internals includes,
-  needs wsrep headers that Homebrew's MariaDB does not ship; they are
-  vendored under `third_party/`.
+  needs the wsrep-lib headers the server pins. The build takes the
+  server's own from beside its private headers (MariaDB's packages,
+  Homebrew's and `scripts/server-headers.sh` all provide them), and the
+  copy vendored under `third_party/` only where they are missing.
+- MariaDB 11.8 changed a few server interfaces (handlerton callbacks,
+  character set helpers, identifier types); `src/stoolap_compat.h` holds
+  both spellings behind `MYSQL_VERSION_ID`.
 - Server symbols resolve when `mariadbd` loads the plugin
   (`-undefined dynamic_lookup` on macOS,
   `--unresolved-symbols=ignore-in-shared-libs` on Linux); on macOS the
@@ -417,18 +466,31 @@ Set in `CMakeLists.txt`; worth knowing when something fails to load:
 ## Install
 
 Each [release](https://github.com/stoolap/stoolap-mariadb/releases) has
-`ha_stoolap.so` built for macOS (arm64, Homebrew's MariaDB 11.4) and
-Linux (x86_64, MariaDB 11.4 from MariaDB's repository). Stoolap is
-linked into it, so it is the only file to copy:
+`ha_stoolap.so` for MariaDB 11.4 and 11.8, built for macOS (arm64,
+Homebrew's MariaDB) and Linux (x86_64, MariaDB's repository on Ubuntu
+24.04). Each package is named by the exact server version it was built
+against, such as `stoolap-mariadb-v0.5.2-mariadb-11.8.10-linux-x86_64`,
+and loads only into that version: a storage engine declares the server
+version it was built for, and the server refuses one built for any other,
+another patch release of the same series included ("API version for
+STORAGE ENGINE plugin STOOLAP not supported by this version of the
+server"). For any other server version, distribution servers included,
+build the plugin from source ([Build](#build)).
+
+Stoolap is linked into `ha_stoolap.so`, so it is the only file to copy:
 
 ```sh
 sudo install -m 0755 build/ha_stoolap.so "$(mariadb_config --plugindir)/"
 ```
 
-The plugin directory is `/opt/homebrew/opt/mariadb@11.4/lib/plugin` on
+The plugin directory is `/opt/homebrew/opt/mariadb@11.x/lib/plugin` on
 Homebrew, `/usr/lib/mysql/plugin` on Debian / Ubuntu and
 `/usr/lib64/mysql/plugin` on Red Hat / Fedora (CMake reports it as
-`MariaDB_PLUGIN_DIR`).
+`MariaDB_PLUGIN_DIR`; `SHOW VARIABLES LIKE 'plugin_dir'` asks the
+server). Keep the plugin there on Ubuntu and Debian: their AppArmor
+profile lets `mariadbd` load plugins only from its own plugin directory,
+and a plugin elsewhere fails with "failed to map segment from shared
+object".
 
 The plugin is alpha and the server loads GAMMA and above by default, so
 start `mariadbd` with `--plugin-maturity=alpha`, then:
@@ -478,6 +540,16 @@ The runner starts a private `mariadbd` (`--no-defaults`, datadir
 `/tmp/stoolap-test-data`, socket `/tmp/stoolap-test.sock`), loads the
 plugin and runs each case file in its own database. `--no-defaults`
 matters: a system `my.cnf` can carry options this server rejects.
+
+Against a server installed under `/usr` (Debian / Ubuntu), name its
+programs and a plugin directory: `MARIADB_PREFIX=/usr
+MARIADBD_BIN=/usr/sbin/mariadbd MARIADB_BIN=/usr/bin/mariadb
+MARIADB_INSTALL_DB_BIN=/usr/bin/mariadb-install-db
+MARIADB_PLUGIN_DIR=<dir>`. The runner copies the plugin into that
+directory. Ubuntu's AppArmor profile for `/usr/sbin/mariadbd` loads
+plugins only from the server's own plugin directory: either let the
+runner write there, or point `MARIADBD_BIN` at a copy of `mariadbd`
+outside `/usr/sbin`, which the profile does not cover.
 
 `case_22_restart` starts a second server of its own on `file://`
 storage, stops it cleanly and kills it, and checks that committed rows,

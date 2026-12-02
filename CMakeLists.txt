@@ -101,18 +101,22 @@ add_library(ha_stoolap MODULE
     src/stoolap_thd_inspect.cc
 )
 
-# Brew's MariaDB 11.4 dev tarball ships sql_class.h but omits the wsrep-lib
-# / wsrep-API headers it transitively requires (the actual `wsrep::` C++
-# types live in a separate upstream repo MariaDB pulls as a submodule).
-# Without these the select_handler subclass won't even parse, so we vendor
-# the pinned-version headers under third_party/ and extend the include path.
-set(WSREP_LIB_INCLUDE_DIR "${CMAKE_SOURCE_DIR}/third_party/wsrep-lib/include")
-set(WSREP_API_INCLUDE_DIR "${CMAKE_SOURCE_DIR}/third_party/wsrep-API")
+# sql_class.h needs the wsrep-lib / wsrep-API headers (the `wsrep::` C++
+# types live in a repo MariaDB pulls as a submodule). A header tree made by
+# scripts/server-headers.sh, MariaDB's own packages and Homebrew's current
+# ones carry the server's own; a header tree without them falls back to
+# the copy of 11.4.13's vendored under third_party/ (see its README.md).
+list(GET MARIADB_INCLUDE_DIRS -1 _mariadb_private)
+if(EXISTS "${_mariadb_private}/wsrep/client_service.hpp")
+    set(WSREP_INCLUDE_DIRS)
+    message(STATUS "wsrep headers: the server's own")
+else()
+    set(WSREP_INCLUDE_DIRS
+        "${CMAKE_SOURCE_DIR}/third_party/wsrep-lib/include"
+        "${CMAKE_SOURCE_DIR}/third_party/wsrep-API")
+    message(STATUS "wsrep headers: vendored (third_party/)")
+endif()
 
-# The vendored headers are wsrep-lib 5eeef40 (MariaDB 11.4.13's pin). It
-# added the pure virtual client_service::notify_state_change(), which
-# 11.4.13+ servers override and older 11.4 servers don't implement, so
-# the declaration is gated on the server version (see third_party/README.md).
 find_file(MARIADB_MYSQL_VERSION_H mysql_version.h
     PATHS ${MARIADB_INCLUDE_DIRS} NO_DEFAULT_PATH)
 if(NOT MARIADB_MYSQL_VERSION_H)
@@ -122,18 +126,30 @@ file(STRINGS "${MARIADB_MYSQL_VERSION_H}" _mariadb_version_line
     REGEX "^#define[ \t]+MYSQL_VERSION_ID[ \t]+[0-9]+")
 string(REGEX MATCH "[0-9]+$" MARIADB_VERSION_ID "${_mariadb_version_line}")
 message(STATUS "MariaDB version id: ${MARIADB_VERSION_ID}")
-if(MARIADB_VERSION_ID VERSION_LESS 110400 OR
-   MARIADB_VERSION_ID VERSION_GREATER_EQUAL 110500)
-    message(WARNING "Only MariaDB 11.4.x is supported (found ${MARIADB_VERSION_ID})")
+math(EXPR _mariadb_series "${MARIADB_VERSION_ID} / 100")
+# The exact server version the plugin loads into (a storage engine loads
+# only into the version it was built for): release packages are named by it
+math(EXPR _mariadb_major "${MARIADB_VERSION_ID} / 10000")
+math(EXPR _mariadb_minor "${MARIADB_VERSION_ID} / 100 % 100")
+math(EXPR _mariadb_patch "${MARIADB_VERSION_ID} % 100")
+file(WRITE "${CMAKE_BINARY_DIR}/mariadb-version.txt"
+    "${_mariadb_major}.${_mariadb_minor}.${_mariadb_patch}\n")
+if(NOT _mariadb_series EQUAL 1104 AND NOT _mariadb_series EQUAL 1108)
+    message(WARNING
+        "MariaDB 11.4.x and 11.8.x are supported (found ${MARIADB_VERSION_ID})")
 endif()
-if(MARIADB_VERSION_ID VERSION_GREATER_EQUAL 110413)
+# The vendored wsrep-lib (5eeef40, pinned from 11.4.13 and 11.8.9 on)
+# declares the pure virtual client_service::notify_state_change(), which
+# those servers override and older ones (7010f0a) don't implement
+if(WSREP_INCLUDE_DIRS AND
+   ((_mariadb_series EQUAL 1104 AND MARIADB_VERSION_ID VERSION_GREATER_EQUAL 110413) OR
+    (_mariadb_series EQUAL 1108 AND MARIADB_VERSION_ID VERSION_GREATER_EQUAL 110809)))
     target_compile_definitions(ha_stoolap PRIVATE
         WSREP_LIB_HAS_NOTIFY_STATE_CHANGE)
 endif()
 
 target_include_directories(ha_stoolap PRIVATE
-    ${WSREP_LIB_INCLUDE_DIR}
-    ${WSREP_API_INCLUDE_DIR}
+    ${WSREP_INCLUDE_DIRS}
     ${MARIADB_INCLUDE_DIRS}
     "${CMAKE_SOURCE_DIR}/rust/include"
     src
