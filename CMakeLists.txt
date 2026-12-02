@@ -103,9 +103,9 @@ add_library(ha_stoolap MODULE
 
 # sql_class.h needs the wsrep-lib / wsrep-API headers (the `wsrep::` C++
 # types live in a repo MariaDB pulls as a submodule). A header tree made by
-# scripts/server-headers.sh and MariaDB's own packages carry the server's
-# own; Homebrew's leave them out, so the plugin vendors 11.4.13's under
-# third_party/ for those (see third_party/README.md).
+# scripts/server-headers.sh, MariaDB's own packages and Homebrew's current
+# ones carry the server's own; a header tree without them falls back to
+# the copy of 11.4.13's vendored under third_party/ (see its README.md).
 list(GET MARIADB_INCLUDE_DIRS -1 _mariadb_private)
 if(EXISTS "${_mariadb_private}/wsrep/client_service.hpp")
     set(WSREP_INCLUDE_DIRS)

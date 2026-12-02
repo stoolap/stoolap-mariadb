@@ -1,9 +1,10 @@
 # Vendored upstream headers
 
-These headers are vendored to make the plugin buildable against Homebrew's
-MariaDB 11.4 distribution, which ships server-side headers but omits the
-`wsrep` dev headers that `sql_class.h` (and the entire `select_handler.h`
-include cascade) transitively requires.
+These headers were vendored when Homebrew's MariaDB 11.4 shipped the
+server-side headers without the `wsrep` dev headers that `sql_class.h`
+(and the entire `select_handler.h` include cascade) transitively
+requires. They are a fallback now: the build uses them only for a header
+tree without the server's own.
 
 ## wsrep-lib/
 
@@ -21,9 +22,10 @@ pin wsrep-lib `7010f0a`, which lacks it; their `Wsrep_client_service`
 doesn't implement it and would otherwise become abstract.
 
 The vendored copy is used only where the server's own wsrep headers are
-not found beside its private headers: Homebrew's packages leave them
-out, while MariaDB's own packages and a header tree made by
-`scripts/server-headers.sh` carry them.
+not found beside its private headers. MariaDB's own packages, Homebrew's
+current `mariadb@11.4` and `mariadb@11.8` (11.4.14 and 11.8.10 in CI) and
+a header tree made by `scripts/server-headers.sh` all carry them, so no
+build CI runs uses the vendored copy.
 
 Only the public `include/wsrep/*.hpp` files are vendored. Source files,
 tests, and CMake glue are not.

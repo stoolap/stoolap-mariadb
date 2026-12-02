@@ -452,8 +452,9 @@ Set in `CMakeLists.txt`; worth knowing when something fails to load:
 - No `-fno-rtti`: MariaDB's `field.h` uses `dynamic_cast`.
 - `sql_class.h`, which the code reading THD / LEX internals includes,
   needs the wsrep-lib headers the server pins. The build takes the
-  server's own from beside its private headers, and the copy vendored
-  under `third_party/` where they are missing (Homebrew).
+  server's own from beside its private headers (MariaDB's packages,
+  Homebrew's and `scripts/server-headers.sh` all provide them), and the
+  copy vendored under `third_party/` only where they are missing.
 - MariaDB 11.8 changed a few server interfaces (handlerton callbacks,
   character set helpers, identifier types); `src/stoolap_compat.h` holds
   both spellings behind `MYSQL_VERSION_ID`.
