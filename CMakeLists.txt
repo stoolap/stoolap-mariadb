@@ -127,6 +127,13 @@ file(STRINGS "${MARIADB_MYSQL_VERSION_H}" _mariadb_version_line
 string(REGEX MATCH "[0-9]+$" MARIADB_VERSION_ID "${_mariadb_version_line}")
 message(STATUS "MariaDB version id: ${MARIADB_VERSION_ID}")
 math(EXPR _mariadb_series "${MARIADB_VERSION_ID} / 100")
+# The exact server version the plugin loads into (a storage engine loads
+# only into the version it was built for): release packages are named by it
+math(EXPR _mariadb_major "${MARIADB_VERSION_ID} / 10000")
+math(EXPR _mariadb_minor "${MARIADB_VERSION_ID} / 100 % 100")
+math(EXPR _mariadb_patch "${MARIADB_VERSION_ID} % 100")
+file(WRITE "${CMAKE_BINARY_DIR}/mariadb-version.txt"
+    "${_mariadb_major}.${_mariadb_minor}.${_mariadb_patch}\n")
 if(NOT _mariadb_series EQUAL 1104 AND NOT _mariadb_series EQUAL 1108)
     message(WARNING
         "MariaDB 11.4.x and 11.8.x are supported (found ${MARIADB_VERSION_ID})")

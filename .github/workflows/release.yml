@@ -7,9 +7,6 @@ on:
 permissions:
   contents: write
 
-env:
-  MARIADB_VERSION: '11.4'
-
 jobs:
   # ----------------------------------------------------------------------
   # Build the plugin per OS. We sanity-check with the test runner
@@ -18,20 +15,21 @@ jobs:
   # linked in) + README + LICENSE, packaged as a tarball.
   # ----------------------------------------------------------------------
   build-plugin:
-    name: Build & package plugin (${{ matrix.platform }}-${{ matrix.arch }})
+    name: Build & package plugin (MariaDB ${{ matrix.mariadb }}, ${{ matrix.target.platform }}-${{ matrix.target.arch }})
     strategy:
       fail-fast: false
       matrix:
-        include:
+        mariadb: ['11.4', '11.8']
+        target:
           - os: macos-latest
-            plugin: ha_stoolap.so
             platform: darwin
             arch: arm64
           - os: ubuntu-24.04  # MariaDB's repo has no 11.4 for 26.04
-            plugin: ha_stoolap.so
             platform: linux
             arch: x86_64
-    runs-on: ${{ matrix.os }}
+    env:
+      MARIADB_VERSION: ${{ matrix.mariadb }}
+    runs-on: ${{ matrix.target.os }}
     steps:
       - uses: actions/checkout@v4
 
@@ -44,38 +42,25 @@ jobs:
           echo "$MARIADB_PREFIX/bin" >> $GITHUB_PATH
 
       - name: Install MariaDB ${{ env.MARIADB_VERSION }} (Linux)
+        # MariaDB's 11.8 packages keep the private server headers in
+        # libmariadb-dev
         if: runner.os == 'Linux'
         run: |
           curl -LsS https://r.mariadb.com/downloads/mariadb_repo_setup \
             | sudo bash -s -- --mariadb-server-version=$MARIADB_VERSION --skip-maxscale --skip-tools
           sudo apt-get update
-          sudo apt-get install -y mariadb-server libmariadbd-dev cmake g++ python3-pip
+          sudo apt-get install -y mariadb-server libmariadbd-dev libmariadb-dev cmake g++ python3-pip
           sudo systemctl stop mariadb || true
-          PREFIX="$RUNNER_TEMP/mariadb-prefix"
-          mkdir -p "$PREFIX/include/mysql" "$PREFIX/lib/plugin" "$PREFIX/bin"
-          if [ -f /usr/include/mysql/server/private/handler.h ]; then
-            ln -s /usr/include/mysql "$PREFIX/include/mysql"
-          elif [ -f /usr/include/mariadb/server/private/handler.h ]; then
-            ln -s /usr/include/mariadb "$PREFIX/include/mysql"
-          else
-            echo "ERROR: server-internal handler.h not found" >&2
-            exit 1
-          fi
-          ln -sf /usr/sbin/mariadbd          "$PREFIX/bin/mariadbd"
-          ln -sf /usr/bin/mariadb-install-db "$PREFIX/bin/mariadb-install-db"
-          ln -sf /usr/bin/mariadb            "$PREFIX/bin/mariadb"
-          for so in /usr/lib/mysql/plugin/*.so; do
-            [ -e "$so" ] && ln -sf "$so" "$PREFIX/lib/plugin/" || true
-          done
-          echo "MARIADB_PREFIX=$PREFIX" >> $GITHUB_ENV
+          echo "MARIADB_PREFIX=/usr" >> $GITHUB_ENV
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
       - name: Build plugin
         run: |
-          cmake -S . -B build -DMARIADB_PREFIX=$MARIADB_PREFIX
+          cmake -S . -B build -DMariaDB_ROOT=$MARIADB_PREFIX
           cmake --build build -j
+          echo "SERVER_VERSION=$(cat build/mariadb-version.txt)" >> $GITHUB_ENV
 
       - name: Set up Python
         # Pinned: mysql-connector-python fails to import on Python 3.15
@@ -87,34 +72,50 @@ jobs:
       - name: Install + smoke test plugin (macOS)
         if: runner.os == 'macOS'
         run: |
-          install -m 0755 build/${{ matrix.plugin }} $MARIADB_PREFIX/lib/plugin/
+          install -m 0755 build/ha_stoolap.so $MARIADB_PREFIX/lib/plugin/
           python3 -m pip install --break-system-packages --user mysql-connector-python
           python3 tests/runner.py
 
       - name: Install + smoke test plugin (Linux)
         if: runner.os == 'Linux'
         continue-on-error: true
+        env:
+          MARIADBD_BIN: /usr/sbin/mariadbd
+          MARIADB_BIN: /usr/bin/mariadb
+          MARIADB_INSTALL_DB_BIN: /usr/bin/mariadb-install-db
+          MARIADB_PLUGIN_DIR: /usr/lib/mysql/plugin
         run: |
-          sudo install -m 0755 build/${{ matrix.plugin }} /usr/lib/mysql/plugin/
+          sudo install -m 0755 build/ha_stoolap.so /usr/lib/mysql/plugin/
           python3 -m pip install --user mysql-connector-python
           python3 tests/runner.py
 
       - name: Package
         run: |
-          DIST_DIR="stoolap-mariadb-${{ github.ref_name }}-${{ matrix.platform }}-${{ matrix.arch }}"
+          DIST_DIR="stoolap-mariadb-${{ github.ref_name }}-mariadb-${SERVER_VERSION}-${{ matrix.target.platform }}-${{ matrix.target.arch }}"
           mkdir -p "$DIST_DIR"
-          cp build/${{ matrix.plugin }}                      "$DIST_DIR/"
+          cp build/ha_stoolap.so                             "$DIST_DIR/"
           cp README.md LICENSE NOTICE                         "$DIST_DIR/"
           cat > "$DIST_DIR/INSTALL.txt" <<EOF
-          stoolap-mariadb ${{ github.ref_name }} (${{ matrix.platform }}-${{ matrix.arch }})
+          stoolap-mariadb ${{ github.ref_name }} for MariaDB Server ${SERVER_VERSION}
+          (${{ matrix.target.platform }}-${{ matrix.target.arch }})
 
           Built against:
-            - stoolap        (the commit in rust/Cargo.lock, linked in)
-            - MariaDB Server ${{ env.MARIADB_VERSION }}.x
+            - stoolap        (the version in rust/Cargo.lock, linked in)
+            - MariaDB Server ${SERVER_VERSION} exactly
+
+          This plugin loads only into MariaDB Server ${SERVER_VERSION}. A
+          storage engine declares the server version it was built for, and
+          the server refuses one built for any other version, another patch
+          release of the same series included ("API version for STORAGE
+          ENGINE plugin STOOLAP not supported by this version of the
+          server"). For another server version, build the plugin from
+          source: see README.md, "Build".
 
           Install:
-            1. Copy ${{ matrix.plugin }} to MariaDB's plugin
-               directory (mariadb_config --plugindir).
+            1. Copy ha_stoolap.so to the server's plugin directory
+               (SHOW VARIABLES LIKE 'plugin_dir'). On Ubuntu and Debian
+               keep it there: AppArmor lets mariadbd load plugins only
+               from its own plugin directory.
             2. Start mariadbd with --plugin-maturity=alpha and run:
                  INSTALL PLUGIN stoolap SONAME 'ha_stoolap.so';
 
@@ -126,7 +127,7 @@ jobs:
       - name: Upload package
         uses: actions/upload-artifact@v4
         with:
-          name: stoolap-mariadb-${{ matrix.platform }}-${{ matrix.arch }}
+          name: stoolap-mariadb-${{ matrix.mariadb }}-${{ matrix.target.platform }}-${{ matrix.target.arch }}
           path: stoolap-mariadb-*.tar.gz
           if-no-files-found: error
 
