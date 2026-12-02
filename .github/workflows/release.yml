@@ -78,7 +78,6 @@ jobs:
 
       - name: Install + smoke test plugin (Linux)
         if: runner.os == 'Linux'
-        continue-on-error: true
         env:
           MARIADBD_BIN: /usr/sbin/mariadbd
           MARIADB_BIN: /usr/bin/mariadb
