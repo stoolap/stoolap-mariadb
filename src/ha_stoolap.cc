@@ -26,6 +26,7 @@
 #include "stoolap_packet.h"
 #include "ha_stoolap_select.h"
 #include "stoolap_thd_inspect.h"
+#include "stoolap_compat.h"
 
 #include <dirent.h>
 
@@ -107,7 +108,7 @@ handler* stoolap_create_handler(handlerton* hton, TABLE_SHARE* table,
 
 /* ---------- Handlerton callbacks ---------- */
 
-int stoolap_commit_cb(handlerton* /*hton*/, THD* thd, bool all) {
+int stoolap_commit_cb(STOOLAP_HTON_ARG THD* thd, bool all) {
     auto* ctx = static_cast<stoolap_mariadb::ThdContext*>(
         thd_get_ha_data(thd, stoolap_hton));
     if (!ctx) return 0;
@@ -136,7 +137,7 @@ int stoolap_commit_cb(handlerton* /*hton*/, THD* thd, bool all) {
     return 0;
 }
 
-int stoolap_rollback_cb(handlerton* /*hton*/, THD* thd, bool all) {
+int stoolap_rollback_cb(STOOLAP_HTON_ARG THD* thd, bool all) {
     auto* ctx = static_cast<stoolap_mariadb::ThdContext*>(
         thd_get_ha_data(thd, stoolap_hton));
     if (!ctx) return 0;
@@ -174,7 +175,7 @@ int stoolap_check_version_cb(handlerton* /*hton*/, const char* path,
     return now && now != create_id ? 0 : 1;
 }
 
-int stoolap_close_connection_cb(handlerton* /*hton*/, THD* thd) {
+int stoolap_close_connection_cb(STOOLAP_HTON_ARG THD* thd) {
     auto* ctx = static_cast<stoolap_mariadb::ThdContext*>(
         thd_get_ha_data(thd, stoolap_hton));
     if (ctx) {
@@ -187,7 +188,7 @@ int stoolap_close_connection_cb(handlerton* /*hton*/, THD* thd) {
 // Anchor the snapshot at BEGIN time. Without this, the tx wouldn't
 // open until the first statement's external_lock fires and a concurrent
 // commit between BEGIN and the first SELECT would slide into the snapshot.
-int stoolap_start_consistent_snapshot_cb(handlerton* /*hton*/, THD* thd) {
+int stoolap_start_consistent_snapshot_cb(STOOLAP_HTON_ARG THD* thd) {
     auto* ctx = get_thd_ctx(thd);
     if (ctx->has_tx()) return 0;  // already open
     int rc = ctx->begin(STOOLAP_ISOLATION_SNAPSHOT);
@@ -236,7 +237,7 @@ int exec_savepoint_sql(stoolap_mariadb::ThdContext* ctx, const char* verb,
     return 0;
 }
 
-int stoolap_savepoint_set_cb(handlerton* /*hton*/, THD* thd, void* sv) {
+int stoolap_savepoint_set_cb(STOOLAP_HTON_ARG THD* thd, void* sv) {
     auto* ctx = get_thd_ctx(thd);
     if (!ctx || !ctx->has_tx()) {
         sql_print_error("stoolap: SAVEPOINT without an active tx");
@@ -247,7 +248,7 @@ int stoolap_savepoint_set_cb(handlerton* /*hton*/, THD* thd, void* sv) {
     return exec_savepoint_sql(ctx, "SAVEPOINT", slot);
 }
 
-int stoolap_savepoint_release_cb(handlerton* /*hton*/, THD* thd, void* sv) {
+int stoolap_savepoint_release_cb(STOOLAP_HTON_ARG THD* thd, void* sv) {
     auto* ctx = get_thd_ctx(thd);
     // Tx already gone (commit/rollback ran first): savepoint dissolved with it.
     if (!ctx || !ctx->has_tx()) return 0;
@@ -255,7 +256,7 @@ int stoolap_savepoint_release_cb(handlerton* /*hton*/, THD* thd, void* sv) {
                               static_cast<StoolapSavepointSlot*>(sv));
 }
 
-int stoolap_savepoint_rollback_cb(handlerton* /*hton*/, THD* thd, void* sv) {
+int stoolap_savepoint_rollback_cb(STOOLAP_HTON_ARG THD* thd, void* sv) {
     auto* ctx = get_thd_ctx(thd);
     if (!ctx || !ctx->has_tx()) return 0;
     int rc = exec_savepoint_sql(ctx, "ROLLBACK TO SAVEPOINT",
@@ -1264,8 +1265,7 @@ bool ha_stoolap::commit_inplace_alter_table(TABLE* altered_table,
                    const std::vector<std::string>& b) {
         if (a.size() != b.size()) return false;
         for (size_t j = 0; j < a.size(); ++j)
-            if (my_strcasecmp(system_charset_info, a[j].c_str(), b[j].c_str()))
-                return false;
+            if (!stoolap_compat::same_name(a[j], b[j])) return false;
         return true;
     };
     // A dropped key's columns by their names now, the column renamed
@@ -1276,8 +1276,7 @@ bool ha_stoolap::commit_inplace_alter_table(TABLE* altered_table,
         for (uint j = 0; j < k->user_defined_key_parts; ++j) {
             names.push_back(name_of(k->key_part[j].field));
             if (plan.op == STOOLAP_ALTER_RENAME_COLUMN &&
-                !my_strcasecmp(system_charset_info, names.back().c_str(),
-                               plan.name.c_str()))
+                stoolap_compat::same_name(names.back(), plan.name))
                 names.back() = plan.new_name;
         }
         bool shared = false;

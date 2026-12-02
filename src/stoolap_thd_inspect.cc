@@ -18,6 +18,7 @@
 #include "sql_table.h"  // tablename_to_filename
 #include "stoolap_mariadb.h"
 #include "stoolap_bridge.h"
+#include "stoolap_compat.h"
 
 static_assert(FK_OPTION_UNDEF == STOOLAP_FK_UNDEF &&
                   FK_OPTION_RESTRICT == STOOLAP_FK_RESTRICT &&
@@ -44,12 +45,21 @@ extern "C" int stoolap_thd_needs_per_row_dup_handling(THD* thd) {
     return 0;
 }
 
+// A table or database name as MariaDB keeps it: lowercased under
+// lower_case_table_names
+static void table_case(std::string& s) {
+#if MYSQL_VERSION_ID >= 110800
+    if (lower_case_table_names) stoolap_compat::casedn(s);
+#else
+    table_case_convert(s.data(), static_cast<uint>(s.size()));
+#endif
+}
+
 // A name as MariaDB names its file: lowercased first when it keeps names
 // lowercased, as it does the table's own
 static std::string file_name(const LEX_CSTRING& name) {
     std::string s(name.str, name.length);
-    if (lower_case_table_names == 1)
-        s.resize(my_casedn_str(files_charset_info, s.data()));
+    if (lower_case_table_names == 1) stoolap_compat::casedn(s);
     char buf[FN_REFLEN];
     const uint n = tablename_to_filename(s.c_str(), buf, sizeof(buf));
     return std::string(buf, n);
@@ -100,8 +110,8 @@ bool stoolap_thd_lock_fk_parents(THD* thd, const char* child_db,
         self_db.assign(altered->db.str, altered->db.length);
         self_name.assign(altered->table_name.str, altered->table_name.length);
     }
-    table_case_convert(self_db.data(), static_cast<uint>(self_db.size()));
-    table_case_convert(self_name.data(), static_cast<uint>(self_name.size()));
+    table_case(self_db);
+    table_case(self_name);
     List_iterator_fast<Key> it(thd->lex->alter_info.key_list);
     while (Key* k = it++) {
         if (k->type != Key::FOREIGN_KEY) continue;
@@ -111,8 +121,8 @@ bool stoolap_thd_lock_fk_parents(THD* thd, const char* child_db,
                              ? std::string(fk->ref_db.str, fk->ref_db.length)
                              : std::string(child_db, child_db_length);
         std::string name(fk->ref_table.str, fk->ref_table.length);
-        table_case_convert(db.data(), static_cast<uint>(db.size()));
-        table_case_convert(name.data(), static_cast<uint>(name.size()));
+        table_case(db);
+        table_case(name);
         // A self-reference: the statement holds its own table already. A
         // TEMPORARY table, stoolap's by its file in the tmpdir, has none:
         // its key names the permanent table of that name
@@ -137,8 +147,12 @@ bool stoolap_thd_lock_fk_parents(THD* thd, const char* child_db,
         const LEX_CSTRING db_name{db.c_str(), db.size()};
         const LEX_CSTRING table_name{name.c_str(), name.size()};
         handlerton* found = nullptr;
+#if MYSQL_VERSION_ID >= 110800
+        if (!ha_table_exists(thd, &db_name, &table_name, nullptr, &found) ||
+#else
         if (!ha_table_exists(thd, &db_name, &table_name, nullptr, nullptr,
                              &found) ||
+#endif
             found != hton) {
             *missing = db + "." + name;
             *other_engine = found != nullptr;
@@ -181,7 +195,12 @@ bool stoolap_thd_altered_table(
     List_iterator_fast<Alter_drop> drops(lex->alter_info.drop_list);
     while (const Alter_drop* d = drops++) {
         if (d->type == Alter_drop::COLUMN)
-            dropped->push_back(stoolap_mariadb::stoolap_column_name(d->name));
+            dropped->push_back(stoolap_mariadb::stoolap_column_name(
+#if MYSQL_VERSION_ID >= 110800
+                std::string_view(d->name.str, d->name.length)));
+#else
+                d->name));
+#endif
     }
     // CHANGE old new ...
     List_iterator_fast<Create_field> fields(lex->alter_info.create_list);

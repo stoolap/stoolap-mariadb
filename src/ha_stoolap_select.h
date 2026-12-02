@@ -22,6 +22,7 @@ class select_handler;
 class derived_handler;
 class Item;
 struct TABLE_LIST;
+struct handlerton;
 
 extern handlerton* stoolap_hton;
 
