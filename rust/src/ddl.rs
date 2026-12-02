@@ -237,7 +237,10 @@ pub fn create_table(
         if inline_pk == Some(i) {
             sql.push_str(" PRIMARY KEY");
         }
-        if c.auto_increment {
+        // Stoolap's counter serves the single-column INTEGER PRIMARY KEY
+        // alone (and refuses the flag elsewhere); the plugin hands out
+        // another AUTO_INCREMENT column's ids itself
+        if c.auto_increment && inline_pk == Some(i) && c.kind == STOOLAP_COL_INTEGER {
             sql.push_str(" AUTO_INCREMENT");
         }
     }
@@ -729,6 +732,50 @@ mod tests {
             ", FOREIGN KEY (\"p\"\"id\") REFERENCES \"d_1c\" (\"id\")"
         );
         assert!(sql(fk("d_1p", Some("id"), 9, STOOLAP_FK_UNDEF)).is_err());
+    }
+
+    #[test]
+    fn auto_increment_only_on_the_integer_primary_key() {
+        use stoolap::storage::traits::Engine;
+        let db = Database::open("memory://").unwrap();
+        let s = Session::new(&db);
+        let column = |name: &str, auto_increment: bool| Column {
+            name: name.into(),
+            kind: STOOLAP_COL_INTEGER,
+            nullable: false,
+            auto_increment,
+        };
+        let key = |columns: Vec<usize>, kind| Key {
+            name: "k".into(),
+            columns,
+            kind,
+        };
+        // The single-column INTEGER PRIMARY KEY, a column outside the key
+        // (KEY (a)), a part of a composite PRIMARY KEY
+        let shapes = [
+            ("ai_pk", key(vec![0], STOOLAP_KEYDEF_PRIMARY), [true, false]),
+            (
+                "ai_other",
+                key(vec![0], STOOLAP_KEYDEF_PRIMARY),
+                [false, true],
+            ),
+            (
+                "ai_part",
+                key(vec![0, 1], STOOLAP_KEYDEF_PRIMARY),
+                [true, false],
+            ),
+        ];
+        for (table, k, flags) in shapes {
+            let columns = [column("id", flags[0]), column("a", flags[1])];
+            create_table(&s, table, &columns, &[k], &[], false).unwrap();
+            let schema = db.engine().get_table_schema(table).unwrap();
+            let flagged: Vec<bool> = schema.columns.iter().map(|c| c.auto_increment).collect();
+            assert_eq!(flagged, [table == "ai_pk", false], "{table}");
+        }
+        // The key's ids come from stoolap
+        s.run("INSERT INTO ai_pk (a) VALUES (7), (8)", ParamVec::new())
+            .unwrap();
+        assert_eq!(s.auto_increment_counter("ai_pk").unwrap(), 2);
     }
 
     #[test]

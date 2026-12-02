@@ -338,6 +338,9 @@ FOREIGN KEYs:
   in one `DROP TABLE`, it is dropped.
 
 DDL and locking:
+- **A copying `ALTER TABLE`** reports the rows it copied as affected
+  rows; InnoDB, which rebuilds the table in place (`FORCE`, ...),
+  reports 0.
 - **A copying `ALTER TABLE` of a table another table's FOREIGN KEY names**
   is refused (1296): MariaDB swaps the copy in by renames, and a Stoolap
   rename takes the keys with the table, by design
