@@ -148,6 +148,19 @@ if(WSREP_INCLUDE_DIRS AND
         WSREP_LIB_HAS_NOTIFY_STATE_CHANGE)
 endif()
 
+# The plugin's release is rust/Cargo.toml's version: the string MariaDB
+# shows as PLUGIN_AUTH_VERSION, and the number it shows as PLUGIN_VERSION,
+# which it reads as major in the high byte and minor in the low one
+file(STRINGS "${CMAKE_SOURCE_DIR}/rust/Cargo.toml" _plugin_version_line
+    REGEX "^version = \"[0-9]+\\.[0-9]+\\.[0-9]+\"" LIMIT_COUNT 1)
+string(REGEX MATCH "([0-9]+)\\.([0-9]+)\\.([0-9]+)" STOOLAP_PLUGIN_VERSION
+    "${_plugin_version_line}")
+math(EXPR _plugin_version_num "${CMAKE_MATCH_1} * 256 + ${CMAKE_MATCH_2}")
+message(STATUS "Plugin version: ${STOOLAP_PLUGIN_VERSION}")
+target_compile_definitions(ha_stoolap PRIVATE
+    STOOLAP_PLUGIN_VERSION="${STOOLAP_PLUGIN_VERSION}"
+    STOOLAP_PLUGIN_VERSION_NUM=${_plugin_version_num})
+
 target_include_directories(ha_stoolap PRIVATE
     ${WSREP_INCLUDE_DIRS}
     ${MARIADB_INCLUDE_DIRS}

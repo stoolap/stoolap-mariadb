@@ -3216,16 +3216,13 @@ static struct st_mysql_show_var stoolap_status_vars[] = {
 #undef _SS_PTR
 
 maria_declare_plugin(stoolap){
-    MYSQL_STORAGE_ENGINE_PLUGIN,
-    &stoolap_storage_engine,
-    "STOOLAP",
+    MYSQL_STORAGE_ENGINE_PLUGIN, &stoolap_storage_engine, "STOOLAP",
     "Stoolap Contributors",
     "Stoolap embedded SQL engine bridged as a MariaDB storage engine",
-    PLUGIN_LICENSE_BSD, /* see README: revisit Apache vs MariaDB plugin license */
-    stoolap_init_func,
-    stoolap_done_func,
-    0x0502,              /* version 5.2 */
-    stoolap_status_vars, /* status variables */
-    stoolap_system_variables,
-    "0.5.2",
+    /* MariaDB offers PROPRIETARY, GPL and BSD; the plugin is Apache-2.0 */
+    PLUGIN_LICENSE_BSD, stoolap_init_func, stoolap_done_func,
+    /* rust/Cargo.toml's version, through CMakeLists.txt */
+    STOOLAP_PLUGIN_VERSION_NUM, /* major << 8 | minor */
+    stoolap_status_vars,        /* status variables */
+    stoolap_system_variables, STOOLAP_PLUGIN_VERSION,
     MariaDB_PLUGIN_MATURITY_ALPHA} maria_declare_plugin_end;

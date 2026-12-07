@@ -1,6 +1,8 @@
 """CRUD smoke: INSERT / SELECT / UPDATE / DELETE / TRUNCATE / ALTER, plus
 multi-row insert and INSERT...SELECT."""
 
+import re
+from pathlib import Path
 
 def run(h):
     h.exec_script(f"""
@@ -113,3 +115,17 @@ INSERT INTO ord VALUES (1, 1), (2, 2), (3, 3), (4, 4), (5, 5);
                     "SELECT GROUP_CONCAT(id ORDER BY id) FROM ord", "3,4,5")
     h.assert_scalar("MIN/MAX still answered",
                     "SELECT CONCAT(MIN(id), '-', MAX(id)) FROM ord", "3-5")
+
+    h.section("The plugin reports its release")
+    # The release is rust/Cargo.toml's version. MariaDB shows the numeric
+    # version as major.minor (high and low byte); the string is the release
+    cargo = Path(__file__).resolve().parents[2] / "rust" / "Cargo.toml"
+    release = re.search(r'^version = "([^"]+)"', cargo.read_text(),
+                        re.MULTILINE).group(1)
+    major, minor = release.split(".")[:2]
+    h.assert_scalar("PLUGIN_VERSION is the release's major.minor",
+                    "SELECT PLUGIN_VERSION FROM information_schema.PLUGINS "
+                    "WHERE PLUGIN_NAME = 'STOOLAP'", f"{int(major)}.{int(minor)}")
+    h.assert_scalar("PLUGIN_AUTH_VERSION is the release",
+                    "SELECT PLUGIN_AUTH_VERSION FROM information_schema.PLUGINS "
+                    "WHERE PLUGIN_NAME = 'STOOLAP'", release)
