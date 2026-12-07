@@ -357,6 +357,8 @@ int ha_error_of(int32_t cls) {
             return HA_ERR_NO_SUCH_TABLE;
         case STOOLAP_ERR_UNSUPPORTED:
             return HA_ERR_UNSUPPORTED;
+        case STOOLAP_ERR_TABLE_READONLY:
+            return HA_ERR_TABLE_READONLY;
         default:
             return HA_ERR_GENERIC;
     }

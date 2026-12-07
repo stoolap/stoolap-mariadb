@@ -67,6 +67,8 @@ pub const STOOLAP_ERR_NO_SUCH_TABLE: i32 = 7;
 pub const STOOLAP_ERR_UNSUPPORTED: i32 = 8;
 /// An integer expression past BIGINT's range
 pub const STOOLAP_ERR_OUT_OF_RANGE: i32 = 9;
+/// A write to a table the engine's open left read-only
+pub const STOOLAP_ERR_TABLE_READONLY: i32 = 10;
 
 /// The key a duplicate names: none, the PRIMARY KEY, or the n-th
 /// table-level unique constraint of the CREATE TABLE
@@ -121,6 +123,10 @@ pub(crate) fn note_error(e: &Error) {
         Error::TableAlreadyExists(_)
         | Error::IndexAlreadyExists(_)
         | Error::ViewAlreadyExists(_) => (STOOLAP_ERR_TABLE_EXISTS, STOOLAP_KEY_NONE),
+        Error::TableReadOnly { .. } => (STOOLAP_ERR_TABLE_READONLY, STOOLAP_KEY_NONE),
+        // A write conflict, an aborted transaction, a schema change or a
+        // view a truncate overtook: the engine says retry
+        e if e.is_retryable() => (STOOLAP_ERR_DEADLOCK, STOOLAP_KEY_NONE),
         // The rest by their wording, as the plugin always read them
         _ => {
             LAST.with(|c| *c.borrow_mut() = None);
@@ -241,6 +247,31 @@ pub unsafe extern "C" fn stoolap_error_class(msg: *const c_char, key: *mut i32) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The class `e` gets from its value, read back by its message as the
+    /// plugin reads it
+    fn value_class(e: &Error) -> i32 {
+        note_error(e);
+        let text = std::ffi::CString::new(error_text(&e.to_string())).unwrap();
+        unsafe { stoolap_error_class(text.as_ptr(), std::ptr::null_mut()) }
+    }
+
+    #[test]
+    fn value_classes() {
+        let read_only = Error::TableReadOnly {
+            table: "t".into(),
+            reason: "its volumes could not be written".into(),
+        };
+        assert_eq!(value_class(&read_only), STOOLAP_ERR_TABLE_READONLY);
+        // Retry the statement: what the engine calls retryable
+        let conflict = Error::write_conflict("t", Some(3), Some(7), "row 3 of table 't'");
+        assert_eq!(value_class(&conflict), STOOLAP_ERR_DEADLOCK);
+        assert_eq!(
+            value_class(&Error::TransactionAborted),
+            STOOLAP_ERR_DEADLOCK
+        );
+        assert_eq!(value_class(&Error::ViewOvertaken), STOOLAP_ERR_DEADLOCK);
+    }
 
     #[test]
     fn text_classes() {

@@ -282,13 +282,16 @@ by its wording only where no value is kept) and raised as MariaDB's own:
 | PRIMARY KEY / UNIQUE violation | `ER_DUP_ENTRY` 1062, naming the key |
 | Missing parent row | `ER_NO_REFERENCED_ROW_2` 1452 |
 | Parent row or table still referenced | `ER_ROW_IS_REFERENCED_2` 1451 |
-| Write conflict, lock, schema change mid-statement | `ER_LOCK_DEADLOCK` 1213 |
+| Write conflict, aborted transaction, schema change mid-statement (what Stoolap calls retryable) | `ER_LOCK_DEADLOCK` 1213: retry the transaction |
+| Write to a table Stoolap's open left read-only | `ER_OPEN_AS_READONLY` 1036 |
 | Table exists / table not found | 1050 / 1146 |
 | Integer arithmetic past BIGINT (`+ - *`, negation, ABS), DOUBLE arithmetic past the largest DOUBLE | `ER_DATA_OUT_OF_RANGE` 1690, naming the operands |
 | Anything else | 1296 with Stoolap's message |
 
-An error found at COMMIT is raised with the same class. A message no
-class covers increments `Stoolap_unmapped_errors`.
+An error found at COMMIT is raised with the same class. A write conflict
+fails at once instead of waiting for the other transaction, as InnoDB's
+lock wait would. A message no class covers increments
+`Stoolap_unmapped_errors`.
 
 ## Known differences
 
