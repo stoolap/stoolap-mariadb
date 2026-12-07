@@ -98,7 +98,7 @@ impl Pager {
         let got = self.session.with_table(&self.table, |t| {
             let name = t.schema().columns[column].name.clone();
             // MariaDB's order: NULL first ascending, last descending
-            t.collect_rows_ordered_by_index(&name, asc, asc, page, offset, Deadline::NONE)
+            t.collect_rows_ordered_by_index(&name, asc, asc, page, offset, None, Deadline::NONE)
         })?;
         let rows: Vec<(i64, Row)> = match got {
             Some(rows) => {

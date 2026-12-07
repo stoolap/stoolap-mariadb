@@ -3222,8 +3222,8 @@ maria_declare_plugin(stoolap){
     PLUGIN_LICENSE_BSD, /* see README: revisit Apache vs MariaDB plugin license */
     stoolap_init_func,
     stoolap_done_func,
-    0x0501,              /* version 5.1 */
+    0x0502,              /* version 5.2 */
     stoolap_status_vars, /* status variables */
     stoolap_system_variables,
-    "0.5.1",
+    "0.5.2",
     MariaDB_PLUGIN_MATURITY_ALPHA} maria_declare_plugin_end;
