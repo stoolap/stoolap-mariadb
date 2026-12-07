@@ -357,6 +357,8 @@ int ha_error_of(int32_t cls) {
             return HA_ERR_NO_SUCH_TABLE;
         case STOOLAP_ERR_UNSUPPORTED:
             return HA_ERR_UNSUPPORTED;
+        case STOOLAP_ERR_TABLE_READONLY:
+            return HA_ERR_TABLE_READONLY;
         default:
             return HA_ERR_GENERIC;
     }
@@ -3222,8 +3224,8 @@ maria_declare_plugin(stoolap){
     PLUGIN_LICENSE_BSD, /* see README: revisit Apache vs MariaDB plugin license */
     stoolap_init_func,
     stoolap_done_func,
-    0x0501,              /* version 5.1 */
+    0x0502,              /* version 5.2 */
     stoolap_status_vars, /* status variables */
     stoolap_system_variables,
-    "0.5.1",
+    "0.5.2",
     MariaDB_PLUGIN_MATURITY_ALPHA} maria_declare_plugin_end;

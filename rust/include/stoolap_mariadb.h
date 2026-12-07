@@ -811,6 +811,8 @@ int32_t stoolap_alter_index(StoolapDB* db, const char* table, const char* key,
 #define STOOLAP_ERR_UNSUPPORTED         8
 /** An integer expression past BIGINT's range. */
 #define STOOLAP_ERR_OUT_OF_RANGE        9
+/** A write to a table the engine's open left read-only. */
+#define STOOLAP_ERR_TABLE_READONLY     10
 
 /** The key a duplicate names: none, or the PRIMARY KEY. */
 #define STOOLAP_KEY_NONE               -1

@@ -282,13 +282,16 @@ by its wording only where no value is kept) and raised as MariaDB's own:
 | PRIMARY KEY / UNIQUE violation | `ER_DUP_ENTRY` 1062, naming the key |
 | Missing parent row | `ER_NO_REFERENCED_ROW_2` 1452 |
 | Parent row or table still referenced | `ER_ROW_IS_REFERENCED_2` 1451 |
-| Write conflict, lock, schema change mid-statement | `ER_LOCK_DEADLOCK` 1213 |
+| Write conflict, aborted transaction, schema change mid-statement (what Stoolap calls retryable) | `ER_LOCK_DEADLOCK` 1213: retry the transaction |
+| Write to a table Stoolap's open left read-only | `ER_OPEN_AS_READONLY` 1036 |
 | Table exists / table not found | 1050 / 1146 |
 | Integer arithmetic past BIGINT (`+ - *`, negation, ABS), DOUBLE arithmetic past the largest DOUBLE | `ER_DATA_OUT_OF_RANGE` 1690, naming the operands |
 | Anything else | 1296 with Stoolap's message |
 
-An error found at COMMIT is raised with the same class. A message no
-class covers increments `Stoolap_unmapped_errors`.
+An error found at COMMIT is raised with the same class. A write conflict
+fails at once instead of waiting for the other transaction, as InnoDB's
+lock wait would. A message no class covers increments
+`Stoolap_unmapped_errors`.
 
 ## Known differences
 
@@ -392,7 +395,7 @@ Also, without a scenario:
    to override (`MARIADB_PREFIX` is accepted too), or
    `-DMariaDB_INCLUDE_DIR=<dir>` with the directory that holds `handler.h`.
 
-2. **A stable Rust toolchain** (`cargo`). The build takes Stoolap from
+2. **A stable Rust toolchain** (`cargo`), 1.89 or newer. The build takes Stoolap from
    crates.io, at the release `rust/Cargo.toml` names. CI's nightly run
    builds against Stoolap's main branch instead, so upstream changes that
    break the crate show up there first.
@@ -503,6 +506,16 @@ INSTALL PLUGIN stoolap SONAME 'ha_stoolap.so';
 SHOW ENGINES;                      -- STOOLAP is listed
 CREATE TABLE t (id INT PRIMARY KEY, v INT) ENGINE=STOOLAP;
 ```
+
+### Upgrading
+
+Plugin 0.5.2 links Stoolap 0.5.2. A `file://` database it has opened does
+not open with plugin 0.5.1 or earlier: Stoolap 0.5.2 moves each table's
+files under an id of its own and writes manifest version 9, which 0.5.1
+refuses ("unsupported manifest version 9"). Copy the database directory
+before the upgrade if you may need to go back, and do not run the
+`--reset-volumes --restore` that 0.5.1's error suggests on it. The first
+open after the upgrade moves the existing tables once.
 
 ### Configuration
 
